@@ -320,8 +320,13 @@ module.exports = function(app) {
       });
     })
 
+    // Read-only: must not advance the failure counters or send notifications.
     router.get("/hostState", (req, res) => {
-      res.json(hostCheck(hcOptions))
+      getHostInfo().then(info => {
+        res.json(checkHostValues(info))
+      }, reason => {
+        res.status(500).send("Could not get host info. " + reason)
+      })
     })
   }
 
@@ -557,8 +562,7 @@ module.exports = function(app) {
       handleDelta(values);
 
       //check for issues
-      let hostState = checkHostValues(info)
-      updateHostFailureCounters(hostState);
+      let hostState = gateHostState(checkHostValues(info));
 
       //send Notification
       if (hcOptions.host.sendNotification) {
@@ -667,14 +671,21 @@ module.exports = function(app) {
     sendEmail(options.toEmail, subject, text);
   }
 
-  function updateHostFailureCounters(state) {
+  // Report a check as failing only after checkMaxAttempts consecutive
+  // failures, as providerCheck does. A single 1 s CPU sample is too noisy.
+  function gateHostState(state) {
+    let maxAttempts = hcOptions.host.checkMaxAttempts || 1;
+    let gated = {};
     for (var check in state) {
       if (state[check].state != "ok") {
         hostFailureCount[check]++;
       } else {
         hostFailureCount[check] = 0;
       }
+      gated[check] = hostFailureCount[check] >= maxAttempts ?
+        state[check] : Object.assign({}, state[check], { "state": "ok" });
     }
+    return gated;
   }
 
   function capitalizeWord(word) {
